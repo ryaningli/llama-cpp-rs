@@ -176,6 +176,27 @@ are handled inside the C helper; `logits_last` is forced to `false`.
 
 ---
 
+## Intermediate-layer embeddings C API declarations (2026-09-23)
+
+Declare `llama_set_embeddings_layer_inp` / `llama_get_embeddings_layer_inp` for
+bindgen: the C wrappers live in llama.cpp `src/llama-context.cpp` (added for
+EAGLE-style speculative decoding) but are declared only in the internal header
+`src/llama-context.h` — the public `include/llama.h` does not expose them, so
+bindgen (which only processes `wrapper.h` + public headers) never generated
+bindings. Re-declaring them in `wrapper.h` lets the existing `llama_.*`
+allowlist emit the sys bindings; the symbols resolve at link time from the
+already-compiled llama-context.cpp (submodule untouched, matching the
+"no submodule changes" principle above).
+
+Intended use: intermediate-layer hidden-state extraction for the LatentGate
+classify probe (per-token matrix, caller mean-pools itself).
+
+| File | Change |
+|---|---|
+| `llama-cpp-sys-2/wrapper.h` | +2 `LLAMA_API` declarations (`#ifdef __cplusplus`-guarded `extern "C"` block) for `llama_set_embeddings_layer_inp` and `llama_get_embeddings_layer_inp`, with a comment on the per-token `[n_outputs x n_embd]` return shape. |
+
+---
+
 ## Upstream-merge notes
 
 Both changes are additive and avoid restructuring upstream code, to keep merges
