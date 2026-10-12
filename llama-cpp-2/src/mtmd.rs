@@ -6,11 +6,12 @@
 //! # Warning
 //! This API is experimental and subject to breaking changes.
 use std::ffi::{CStr, CString};
-use std::ptr::NonNull;
+use std::marker::PhantomData;
 use std::slice;
 
 use crate::context::LlamaContext;
 use crate::model::LlamaModel;
+use crate::ptr::Ptr;
 use crate::token::LlamaToken;
 
 /// Input chunk types for multimodal data
@@ -159,11 +160,17 @@ pub struct MtmdInputText {
 /// text, images, and audio through llama.cpp's multimodal interface.
 #[derive(Debug)]
 pub struct MtmdContext {
-    pub(crate) context: NonNull<llama_cpp_sys_2::mtmd_context>,
+    context: Ptr<llama_cpp_sys_2::mtmd_context>,
 }
 
-// MtmdContext is thread safe
+// SAFETY: `mtmd_context` tokenization is thread safe.
+//
+// Note that evaluation and encoding is not thread-safe, but we ensure this
+// doesn't happen on multiple threads by making those methods take `&mut`.
 unsafe impl Send for MtmdContext {}
+// SAFETY: Same as above.
+// Unlike `LlamaContext`, this context doesn't need to synchronize at various
+// points, so there's no danger there.
 unsafe impl Sync for MtmdContext {}
 
 impl MtmdContext {
@@ -200,7 +207,7 @@ impl MtmdContext {
             )
         };
 
-        let context = NonNull::new(context).ok_or(MtmdInitError::NullResult)?;
+        let context = Ptr::new(context).ok_or(MtmdInitError::NullResult)?;
         Ok(Self { context })
     }
 
@@ -287,7 +294,7 @@ impl MtmdContext {
         text: MtmdInputText,
         bitmaps: &[&MtmdBitmap],
     ) -> Result<MtmdInputChunks, MtmdTokenizeError> {
-        let chunks = MtmdInputChunks::new();
+        let mut chunks = MtmdInputChunks::new();
         let text_cstring = CString::new(text.text)?;
         let input_text = llama_cpp_sys_2::mtmd_input_text {
             text: text_cstring.as_ptr(),
@@ -297,15 +304,13 @@ impl MtmdContext {
         };
 
         // Create bitmap pointers
-        let bitmap_ptrs: Vec<*const llama_cpp_sys_2::mtmd_bitmap> = bitmaps
-            .iter()
-            .map(|b| b.bitmap.as_ptr().cast_const())
-            .collect();
+        let bitmap_ptrs: Vec<*const llama_cpp_sys_2::mtmd_bitmap> =
+            bitmaps.iter().map(|b| b.bitmap.as_ptr()).collect();
 
         let result = unsafe {
             llama_cpp_sys_2::mtmd_tokenize(
                 self.context.as_ptr(),
-                chunks.chunks.as_ptr(),
+                chunks.chunks.as_mut_ptr(),
                 &raw const input_text,
                 bitmap_ptrs.as_ptr().cast_mut(),
                 bitmaps.len(),
@@ -337,9 +342,9 @@ impl MtmdContext {
     /// # Errors
     ///
     /// Returns `MtmdEncodeError::EncodeFailure` if encoding fails.
-    pub fn encode_chunk(&self, chunk: &MtmdInputChunk) -> Result<(), MtmdEncodeError> {
+    pub fn encode_chunk(&mut self, chunk: &MtmdInputChunk<'_>) -> Result<(), MtmdEncodeError> {
         let result = unsafe {
-            llama_cpp_sys_2::mtmd_encode_chunk(self.context.as_ptr(), chunk.chunk.as_ptr())
+            llama_cpp_sys_2::mtmd_encode_chunk(self.context.as_mut_ptr(), chunk.chunk.as_ptr())
         };
 
         if result == 0 {
@@ -359,8 +364,8 @@ impl MtmdContext {
     ///
     /// Returns `None` when the underlying pointer is null (no encode has run
     /// or the last encode failed).
-    pub fn get_output_embd(&self, len: usize) -> Option<&[f32]> {
-        let ptr = unsafe { llama_cpp_sys_2::mtmd_get_output_embd(self.context.as_ptr()) };
+    pub fn get_output_embd(&mut self, len: usize) -> Option<&[f32]> {
+        let ptr = unsafe { llama_cpp_sys_2::mtmd_get_output_embd(self.context.as_mut_ptr()) };
         if ptr.is_null() {
             return None;
         }
@@ -405,7 +410,7 @@ impl MtmdContext {
     /// This function is NOT thread-safe: must be called from the thread that owns
     /// both the mtmd context and the llama context.
     pub fn eval_chunk_single(
-        &self,
+        &mut self,
         lctx: &mut LlamaContext<'_>,
         chunk: &MtmdInputChunk,
         n_past: llama_cpp_sys_2::llama_pos,
@@ -415,8 +420,8 @@ impl MtmdContext {
         let mut new_n_past: llama_cpp_sys_2::llama_pos = 0;
         let result = unsafe {
             llama_cpp_sys_2::mtmd_helper_eval_chunk_single(
-                self.context.as_ptr(),
-                lctx.context.as_ptr(),
+                self.context.as_mut_ptr(),
+                lctx.context.as_mut_ptr(),
                 chunk.chunk.as_ptr(),
                 n_past,
                 seq_id,
@@ -435,7 +440,7 @@ impl MtmdContext {
 
 impl Drop for MtmdContext {
     fn drop(&mut self) {
-        unsafe { llama_cpp_sys_2::mtmd_free(self.context.as_ptr()) }
+        unsafe { llama_cpp_sys_2::mtmd_free(self.context.as_mut_ptr()) }
     }
 }
 
@@ -444,13 +449,14 @@ impl Drop for MtmdContext {
 /// Represents bitmap data for images or audio that can be processed
 /// by the multimodal system. For images, data is stored in RGB format.
 /// For audio, data is stored as PCM F32 samples.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct MtmdBitmap {
-    pub(crate) bitmap: NonNull<llama_cpp_sys_2::mtmd_bitmap>,
+    bitmap: Ptr<llama_cpp_sys_2::mtmd_bitmap>,
 }
 
-// MtmdBitmap is thread safe
+// SAFETY: `mtmd_bitmap` is thread safe.
 unsafe impl Send for MtmdBitmap {}
+// SAFETY: Same as above.
 unsafe impl Sync for MtmdBitmap {}
 
 impl MtmdBitmap {
@@ -490,7 +496,7 @@ impl MtmdBitmap {
 
         let bitmap = unsafe { llama_cpp_sys_2::mtmd_bitmap_init(nx, ny, data.as_ptr()) };
 
-        let bitmap = NonNull::new(bitmap).ok_or(MtmdBitmapError::NullResult)?;
+        let bitmap = Ptr::new(bitmap).ok_or(MtmdBitmapError::NullResult)?;
         Ok(Self { bitmap })
     }
 
@@ -525,7 +531,7 @@ impl MtmdBitmap {
         let bitmap =
             unsafe { llama_cpp_sys_2::mtmd_bitmap_init_from_audio(data.len(), data.as_ptr()) };
 
-        let bitmap = NonNull::new(bitmap).ok_or(MtmdBitmapError::NullResult)?;
+        let bitmap = Ptr::new(bitmap).ok_or(MtmdBitmapError::NullResult)?;
         Ok(Self { bitmap })
     }
 
@@ -570,10 +576,11 @@ impl MtmdBitmap {
                 ctx.context.as_ptr(),
                 path_cstr.as_ptr(),
                 placeholder,
+                llama_cpp_sys_2::mtmd_helper_init_opt_default(),
             )
         };
 
-        let bitmap = NonNull::new(wrapper.bitmap).ok_or(MtmdBitmapError::NullResult)?;
+        let bitmap = Ptr::new(wrapper.bitmap).ok_or(MtmdBitmapError::NullResult)?;
         Ok(Self { bitmap })
     }
 
@@ -615,10 +622,11 @@ impl MtmdBitmap {
                 data.as_ptr(),
                 data.len(),
                 placeholder,
+                llama_cpp_sys_2::mtmd_helper_init_opt_default(),
             )
         };
 
-        let bitmap = NonNull::new(wrapper.bitmap).ok_or(MtmdBitmapError::NullResult)?;
+        let bitmap = Ptr::new(wrapper.bitmap).ok_or(MtmdBitmapError::NullResult)?;
         Ok(Self { bitmap })
     }
 
@@ -685,16 +693,16 @@ impl MtmdBitmap {
     ///
     /// ```no_run
     /// # use llama_cpp_2::mtmd::MtmdBitmap;
-    /// # fn example(bitmap: &MtmdBitmap) -> Result<(), Box<dyn std::error::Error>> {
+    /// # fn example(bitmap: &mut MtmdBitmap) -> Result<(), Box<dyn std::error::Error>> {
     /// bitmap.set_id("image_001")?;
     /// assert_eq!(bitmap.id(), Some("image_001".to_string()));
     /// # Ok(())
     /// # }
     /// ```
-    pub fn set_id(&self, id: &str) -> Result<(), std::ffi::NulError> {
+    pub fn set_id(&mut self, id: &str) -> Result<(), std::ffi::NulError> {
         let id_cstr = CString::new(id)?;
         unsafe {
-            llama_cpp_sys_2::mtmd_bitmap_set_id(self.bitmap.as_ptr(), id_cstr.as_ptr());
+            llama_cpp_sys_2::mtmd_bitmap_set_id(self.bitmap.as_mut_ptr(), id_cstr.as_ptr());
         }
         Ok(())
     }
@@ -702,7 +710,7 @@ impl MtmdBitmap {
 
 impl Drop for MtmdBitmap {
     fn drop(&mut self) {
-        unsafe { llama_cpp_sys_2::mtmd_bitmap_free(self.bitmap.as_ptr()) }
+        unsafe { llama_cpp_sys_2::mtmd_bitmap_free(self.bitmap.as_mut_ptr()) }
     }
 }
 
@@ -713,8 +721,13 @@ impl Drop for MtmdBitmap {
 /// with text chunks containing tokens and media chunks containing embeddings.
 #[derive(Debug)]
 pub struct MtmdInputChunks {
-    pub(crate) chunks: NonNull<llama_cpp_sys_2::mtmd_input_chunks>,
+    chunks: Ptr<llama_cpp_sys_2::mtmd_input_chunks>,
 }
+
+// SAFETY: `mtmd_input_chunks` is thread-safe, it's just a list of chunks.
+unsafe impl Send for MtmdInputChunks {}
+// SAFETY: Same as above.
+unsafe impl Sync for MtmdInputChunks {}
 
 impl Default for MtmdInputChunks {
     fn default() -> Self {
@@ -740,7 +753,7 @@ impl MtmdInputChunks {
     #[must_use]
     pub fn new() -> Self {
         let chunks = unsafe { llama_cpp_sys_2::mtmd_input_chunks_init() };
-        let chunks = NonNull::new(chunks).unwrap();
+        let chunks = Ptr::new(chunks).unwrap();
         Self { chunks }
     }
 
@@ -756,9 +769,31 @@ impl MtmdInputChunks {
         self.len() == 0
     }
 
-    /// Get a chunk by index
+    /// Get a chunk by index.
+    ///
+    /// The returned chunk borrows from this collection. Dropping the collection
+    /// while a borrowed chunk is still in use is a compile error. Use
+    /// [`MtmdInputChunk::copy`] if you need a chunk that outlives the collection.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use llama_cpp_2::mtmd::MtmdInputChunks;
+    ///
+    /// let chunks = MtmdInputChunks::new();
+    /// assert!(chunks.get(0).is_none());
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use llama_cpp_2::mtmd::MtmdInputChunks;
+    ///
+    /// let chunks = MtmdInputChunks::new();
+    /// let chunk = chunks.get(0);
+    /// drop(chunks);
+    /// let _ = chunk;
+    /// ```
     #[must_use]
-    pub fn get(&self, index: usize) -> Option<MtmdInputChunk> {
+    pub fn get(&self, index: usize) -> Option<MtmdInputChunk<'_>> {
         if index >= self.len() {
             return None;
         }
@@ -767,9 +802,10 @@ impl MtmdInputChunks {
             unsafe { llama_cpp_sys_2::mtmd_input_chunks_get(self.chunks.as_ptr(), index) };
 
         // Note: We don't own this chunk, it's owned by the chunks collection
-        NonNull::new(chunk_ptr.cast_mut()).map(|ptr| MtmdInputChunk {
+        Ptr::new(chunk_ptr.cast_mut()).map(|ptr| MtmdInputChunk {
             chunk: ptr,
             owned: false,
+            phantom: PhantomData,
         })
     }
 
@@ -819,8 +855,8 @@ impl MtmdInputChunks {
     /// This function is NOT thread-safe.
     pub fn eval_chunks(
         &self,
-        mtmd_ctx: &MtmdContext,
-        llama_ctx: &LlamaContext,
+        mtmd_ctx: &mut MtmdContext,
+        llama_ctx: &mut LlamaContext,
         n_past: llama_cpp_sys_2::llama_pos,
         seq_id: llama_cpp_sys_2::llama_seq_id,
         n_batch: i32,
@@ -830,8 +866,8 @@ impl MtmdInputChunks {
 
         let result = unsafe {
             llama_cpp_sys_2::mtmd_helper_eval_chunks(
-                mtmd_ctx.context.as_ptr(),
-                llama_ctx.context.as_ptr(),
+                mtmd_ctx.context.as_mut_ptr(),
+                llama_ctx.context.as_mut_ptr(),
                 self.chunks.as_ptr(),
                 n_past,
                 seq_id,
@@ -851,7 +887,7 @@ impl MtmdInputChunks {
 
 impl Drop for MtmdInputChunks {
     fn drop(&mut self) {
-        unsafe { llama_cpp_sys_2::mtmd_input_chunks_free(self.chunks.as_ptr()) }
+        unsafe { llama_cpp_sys_2::mtmd_input_chunks_free(self.chunks.as_mut_ptr()) }
     }
 }
 
@@ -860,13 +896,23 @@ impl Drop for MtmdInputChunks {
 /// Represents a single chunk of input data, which can be either text tokens,
 /// image tokens, or audio tokens. The chunk type determines what kind of
 /// data and operations are available.
+///
+/// `'a` is the lifetime of the [`MtmdInputChunks`] this chunk was borrowed
+/// from via [`MtmdInputChunks::get`]. [`MtmdInputChunk::copy`] returns an
+/// owned chunk with a `'static` lifetime that is freed independently.
 #[derive(Debug)]
-pub struct MtmdInputChunk {
-    pub(crate) chunk: NonNull<llama_cpp_sys_2::mtmd_input_chunk>,
+pub struct MtmdInputChunk<'a> {
+    chunk: Ptr<llama_cpp_sys_2::mtmd_input_chunk>,
     owned: bool,
+    phantom: PhantomData<&'a MtmdInputChunks>,
 }
 
-impl MtmdInputChunk {
+// SAFETY: `mtmd_input_chunks` is thread-safe, it's POD.
+unsafe impl Send for MtmdInputChunk<'_> {}
+// SAFETY: Same as above.
+unsafe impl Sync for MtmdInputChunk<'_> {}
+
+impl MtmdInputChunk<'_> {
     /// Get the type of this chunk
     #[must_use]
     pub fn chunk_type(&self) -> MtmdInputChunkType {
@@ -943,6 +989,9 @@ impl MtmdInputChunk {
     /// (e.g., KV cache management) by moving the chunk ownership to your own code.
     /// Remember to ensure the copied chunk is properly freed when you're done with it.
     ///
+    /// The copy does not borrow from the original collection, so it can
+    /// outlive the [`MtmdInputChunks`] this chunk was taken from.
+    ///
     /// # Returns
     ///
     /// Returns an owned copy of the chunk.
@@ -950,17 +999,21 @@ impl MtmdInputChunk {
     /// # Errors
     ///
     /// Returns `MtmdInputChunkError::NullResult` if copying fails.
-    pub fn copy(&self) -> Result<Self, MtmdInputChunkError> {
+    pub fn copy(&self) -> Result<MtmdInputChunk<'static>, MtmdInputChunkError> {
         let chunk = unsafe { llama_cpp_sys_2::mtmd_input_chunk_copy(self.chunk.as_ptr()) };
-        let chunk = NonNull::new(chunk).ok_or(MtmdInputChunkError::NullResult)?;
-        Ok(Self { chunk, owned: true })
+        let chunk = Ptr::new(chunk).ok_or(MtmdInputChunkError::NullResult)?;
+        Ok(MtmdInputChunk {
+            chunk,
+            owned: true,
+            phantom: PhantomData,
+        })
     }
 }
 
-impl Drop for MtmdInputChunk {
+impl Drop for MtmdInputChunk<'_> {
     fn drop(&mut self) {
         if self.owned {
-            unsafe { llama_cpp_sys_2::mtmd_input_chunk_free(self.chunk.as_ptr()) }
+            unsafe { llama_cpp_sys_2::mtmd_input_chunk_free(self.chunk.as_mut_ptr()) }
         }
     }
 }

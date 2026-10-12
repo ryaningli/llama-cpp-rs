@@ -26,16 +26,16 @@ use crate::token::LlamaToken;
 /// order of hundreds of milliseconds for large vocabularies. Build it once per model and
 /// reuse the result (it's an `Arc`-backed [`TokEnv`], so cloning is cheap) across every
 /// grammar and request; don't call this per-request or per-grammar.
-/// 
+///
 /// This mirrors the logic in upstream `llguidance.cpp` — for each token:
 /// - Try normal detokenize (special=false)
 /// - If empty, detokenize with special=true and prefix with 0xFF marker byte
 pub fn llguidance_build_tok_env(model: &LlamaModel) -> TokEnv {
     let n_vocab = model.n_vocab().cast_unsigned();
     let tok_eos = {
-        let eot = unsafe { llama_cpp_sys_2::llama_vocab_eot(model.vocab_ptr()) };
+        let eot = model.vocab().eot().0;
         if eot == -1 {
-            model.token_eos().0.cast_unsigned()
+            model.vocab().eos().0.cast_unsigned()
         } else {
             eot.cast_unsigned()
         }
@@ -49,16 +49,12 @@ pub fn llguidance_build_tok_env(model: &LlamaModel) -> TokEnv {
     let mut words = Vec::with_capacity(n_vocab as usize);
     for i in 0..n_vocab.cast_signed() {
         let token = LlamaToken(i);
-        if model.is_eog_token(token) && i.cast_unsigned() != tok_eos {
+        if model.vocab().is_eog(token) && i.cast_unsigned() != tok_eos {
             eog_tokens.push(i.cast_unsigned());
         }
-        let bytes = model
-            .token_to_piece_bytes(token, 32, false, None)
-            .unwrap_or_default();
+        let bytes = model.vocab().token_to_piece(token, false, None);
         if bytes.is_empty() {
-            let special_bytes = model
-                .token_to_piece_bytes(token, 32, true, None)
-                .unwrap_or_default();
+            let special_bytes = model.vocab().token_to_piece(token, true, None);
             if special_bytes.is_empty() {
                 words.push(vec![]);
             } else {
@@ -165,6 +161,8 @@ static mut LLG_SAMPLER_I: llama_cpp_sys_2::llama_sampler_i = llama_cpp_sys_2::ll
     backend_accept: None,
     backend_apply: None,
     backend_set_input: None,
+    backend_reset: None,
+    copy_state: None,
 };
 
 /// Wraps an already-built [`llguidance::Matcher`] into a [`LlamaSampler`].
@@ -183,6 +181,15 @@ impl From<Matcher> for LlamaSampler {
                 Box::into_raw(ctx).cast::<c_void>(),
             )
         };
-        LlamaSampler { sampler }
+        LlamaSampler::from_raw(sampler).expect("failed creating sampler")
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Important for soundness, `LlamaSampler` is thread-safe so this must be
+    // as well.
+    static_assertions::assert_impl_all!(LlgContext: Send, Sync);
 }
