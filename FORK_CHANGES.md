@@ -12,6 +12,7 @@ Self-contained, additive changes layered on top of upstream `0.1.159`:
 2. **`LlamaBatch` embedding API** — three new methods for embedding/audio input
 3. **mtmd extensions** — output-embedding accessor + single-chunk eval helper
 4. **Intermediate-layer embeddings C API** — bindgen wrapper declarations
+5. **cmake < 3.20 sha1 compile fix** — `CMAKE_PROJECT_INCLUDE` injection in `llama-cpp-sys-2/build.rs`
 
 No files inside the `llama.cpp` submodule are modified; every change lives on
 the Rust side. Both changes are designed to be merge-friendly: new features and
@@ -202,6 +203,39 @@ classify probe (per-token matrix, caller mean-pools itself).
 | File | Change |
 |---|---|
 | `llama-cpp-sys-2/wrapper.h` | +2 `LLAMA_API` declarations (`#ifdef __cplusplus`-guarded `extern "C"` block) for `llama_set_embeddings_layer_inp` and `llama_get_embeddings_layer_inp`, with a comment on the per-token `[n_outputs x n_embd]` return shape. |
+
+---
+
+## sha1.c C++ compile fix for cmake < 3.20 (2026-10-14)
+
+llama.cpp's vendored `vendor/hash/sha1/sha1.c` is compiled as C++ upstream
+(`set_source_files_properties(... LANGUAGE CXX)`; its symbols live in a
+`vendor_hash` namespace to avoid a clash with boringssl). cmake >= 3.20 applies
+that property by appending explicit language flags (`-x c++`), but older cmake
+(e.g. 3.16 on Ubuntu 20.04) only switches the compiler — and zig's C++ driver
+compiles `.c` inputs as C regardless of the selected compiler, so the build
+fails with `unknown type name 'namespace'`.
+
+`build.rs` now writes a small CMake include script to `OUT_DIR` and passes it
+via `-DCMAKE_PROJECT_INCLUDE` (cmake >= 3.15). The injected script:
+
+```cmake
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-x;c++>")
+```
+
+- the `COMPILE_LANGUAGE:CXX` generator expression keeps C-rule compiles
+  (ggml.c etc.) untouched
+- `add_compile_options` never reaches link commands, so the sticky `-x` flag
+  cannot mislabel link inputs (unlike `CMAKE_CXX_FLAGS`)
+- `-x;c++` must be two arguments: zig rejects the single-arg `-x c++` form
+- real C++ sources treat `-x c++` as a no-op; the only non-C++ file on a CXX
+  rule is exactly sha1.c
+
+No llama.cpp submodule files are touched.
+
+| File | Change |
+|---|---|
+| `llama-cpp-sys-2/build.rs` | Write `sha1_lang_compat.cmake` to `OUT_DIR` and pass it via `CMAKE_PROJECT_INCLUDE`. |
 
 ---
 
