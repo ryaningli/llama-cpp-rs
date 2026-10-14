@@ -644,6 +644,25 @@ fn main() {
     );
     config.define("LLAMA_CURL", "OFF");
 
+    // llama.cpp's vendored sha1.c is compiled as C++ upstream (LANGUAGE CXX; its
+    // symbols live in a namespace to avoid a clash with boringssl). cmake >= 3.20
+    // applies that property by appending explicit language flags, but older cmake
+    // (e.g. 3.16) only switches the compiler, and zig's C++ driver compiles `.c`
+    // inputs as C regardless, failing on the namespace.
+    //
+    // Injected for every project(): add `-x c++` to CXX compiles only. C rule
+    // compiles (ggml.c etc.) are unaffected via the COMPILE_LANGUAGE generator
+    // expression, add_compile_options never reaches link commands (unlike
+    // CMAKE_CXX_FLAGS), and real C++ sources treat `-x c++` as a no-op.
+    let project_include =
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("sha1_lang_compat.cmake");
+    std::fs::write(
+        &project_include,
+        "add_compile_options(\"$<$<COMPILE_LANGUAGE:CXX>:-x;c++>\")\n",
+    )
+    .expect("failed to write cmake project include file");
+    config.define("CMAKE_PROJECT_INCLUDE", project_include.to_str().unwrap());
+
     // Pass CMAKE_ environment variables down to CMake
     for (key, value) in env::vars() {
         if key.starts_with("CMAKE_") {
