@@ -239,6 +239,38 @@ No llama.cpp submodule files are touched.
 
 ---
 
+## gen_audio safe wrapper (2026-12-03)
+
+New module `llama-cpp-2/src/gen_audio.rs` wrapping llama.cpp's
+`mtmd_helper_gen_audio_*` family (TTS: stage-2/3 acoustic + codec decode).
+The vendored llama.cpp submodule (`26394b4e6`) already ships the C API and
+`tools/tts`; the sys crate's `wrapper_mtmd.h` includes `mtmd-helper.h` and the
+`mtmd_.*` allowlist already binds it, so the wrapper is purely additive on the
+Rust side:
+
+- `GenAudio` (`init`/`reset`/`set_input`/`step_prompt`/`step_gen`/
+  `get_output` + `Drop`): caller-driven autoregressive orchestration matching
+  the upstream `llama-tts` tool — sample a token + take the last hidden state
+  from the backbone, feed both into `step_gen`, pull the full WAV/PCM bytes
+  out via `get_output`.
+- `MtmdContext::gen_audio_info` (capability + sample rate probe via
+  `mtmd_gen_audio_get_info`).
+- `GenAudioInput` / `GenAudioPromptProgress` / `GenAudioStep` /
+  `GenAudioOutput` / `GenAudioKind` / `GenAudioOutType` value types.
+- `MtmdContext::as_raw_ptr` / `MtmdBitmap::as_raw_ptr` crate-visible accessors
+  so the sibling module can reach the raw pointers without exposing fields.
+
+Gate: behind the existing `mtmd` feature (registered in `lib.rs` next to
+`pub mod mtmd`). No llama.cpp submodule files are touched.
+
+| File | Change |
+|---|---|
+| `llama-cpp-2/src/gen_audio.rs` | New module (all of the above). |
+| `llama-cpp-2/src/lib.rs` | `#[cfg(feature = "mtmd")] pub mod gen_audio;` |
+| `llama-cpp-2/src/mtmd.rs` | Two `pub(crate)` raw-pointer accessors. |
+
+---
+
 ## Upstream-merge notes
 
 Both changes are additive and avoid restructuring upstream code, to keep merges

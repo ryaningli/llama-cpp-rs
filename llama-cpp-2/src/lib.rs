@@ -25,6 +25,8 @@ use std::path::PathBuf;
 use std::string::FromUtf8Error;
 
 pub mod context;
+#[cfg(feature = "mtmd")]
+pub mod gen_audio;
 pub mod gguf;
 pub mod llama_backend;
 pub mod llama_batch;

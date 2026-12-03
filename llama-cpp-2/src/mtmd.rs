@@ -240,6 +240,11 @@ impl MtmdContext {
         unsafe { llama_cpp_sys_2::mtmd_support_audio(self.context.as_ptr()) }
     }
 
+    /// Crate-visible raw context pointer for sibling wrappers (`gen_audio`).
+    pub(crate) fn as_raw_ptr(&self) -> *mut llama_cpp_sys_2::mtmd_context {
+        self.context.as_ptr().cast_mut()
+    }
+
     /// Get audio sample rate in Hz (e.g., 16000 for Whisper).
     /// Returns None if audio is not supported.
     #[must_use]
@@ -657,6 +662,11 @@ impl MtmdBitmap {
     #[must_use]
     pub fn is_audio(&self) -> bool {
         unsafe { llama_cpp_sys_2::mtmd_bitmap_is_audio(self.bitmap.as_ptr()) }
+    }
+
+    /// Crate-visible raw bitmap pointer for sibling wrappers (`gen_audio`).
+    pub(crate) fn as_raw_ptr(&self) -> *mut llama_cpp_sys_2::mtmd_bitmap {
+        self.bitmap.as_ptr().cast_mut()
     }
 
     /// Get the bitmap's optional ID string.
