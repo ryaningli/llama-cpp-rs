@@ -97,6 +97,17 @@ pub struct GenAudioInput<'a> {
     /// over `speaker_ref` and skips the in-process speaker encode, so a
     /// caller-side voice library can reuse cached embeddings.
     pub speaker_embd: Option<&'a [f32]>,
+    /// Optional reference transcript for the ICL prosody prefix (voice
+    /// cloning). The transcript is prepended to the prompt text stream; it is
+    /// required when [`Self::ref_codes`] is set, and rejected when set alone
+    /// (no audio information to align with).
+    pub ref_text: Option<&'a str>,
+    /// Optional reference codec frames for the ICL prosody prefix,
+    /// frame-major `[n_frames][16]` (main code + 15 acoustic codes; total
+    /// length must be a multiple of 16). Each frame is embedded the same way
+    /// as a generated frame (main-code embedding + sum of the acoustic
+    /// codebook embeddings) and appended after the `codec_bos` prompt row.
+    pub ref_codes: Option<&'a [i32]>,
     /// Optional language hint (model-dependent, e.g. `"zh"` / `"en"`).
     pub lang: Option<&'a str>,
     /// Top-k for the pipeline's internal semantic sampling (`-1` = model
@@ -201,13 +212,17 @@ impl GenAudio {
     ///
     /// # Errors
     ///
-    /// Returns [`GenAudioError::CStringError`] if `prompt` or `lang` contain
-    /// interior NUL bytes, or [`GenAudioError::SetInput`] if the C side
-    /// rejects the input.
+    /// Returns [`GenAudioError::CStringError`] if `prompt`, `lang` or
+    /// `ref_text` contain interior NUL bytes, or [`GenAudioError::SetInput`]
+    /// if the C side rejects the input.
     pub fn set_input(&mut self, input: GenAudioInput<'_>) -> Result<(), GenAudioError> {
         let prompt = CString::new(input.prompt)?;
         let lang = match input.lang {
             Some(lang) => Some(CString::new(lang)?),
+            None => None,
+        };
+        let ref_text = match input.ref_text {
+            Some(text) => Some(CString::new(text)?),
             None => None,
         };
         let inp = llama_cpp_sys_2::mtmd_helper_gen_audio_inp {
@@ -219,6 +234,10 @@ impl GenAudio {
                 .map_or(std::ptr::null_mut(), crate::mtmd::MtmdBitmap::as_raw_ptr),
             speaker_embd: input.speaker_embd.map_or(std::ptr::null(), <[f32]>::as_ptr),
             n_speaker_embd: input.speaker_embd.map_or(0, <[f32]>::len),
+            ref_text: ref_text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()),
+            ref_text_len: input.ref_text.map_or(0, str::len),
+            ref_codes: input.ref_codes.map_or(std::ptr::null(), <[i32]>::as_ptr),
+            n_ref_codes: input.ref_codes.map_or(0, <[i32]>::len),
             lang: lang.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
             top_k: input.top_k,
             top_p: input.top_p,
