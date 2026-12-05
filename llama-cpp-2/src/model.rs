@@ -176,6 +176,14 @@ impl LlamaModel {
         unsafe { llama_cpp_sys_2::llama_model_n_embd_out(self.model.as_ptr()) }
     }
 
+    /// The model's *input* embedding width (`n_embd_inp`) — one row of the
+    /// token embedding table, i.e. the width of a speaker (x-vector) row for
+    /// TTS voice conditioning. Returns a `c_int` for maximum compatibility.
+    #[must_use]
+    pub fn n_embd_inp(&self) -> c_int {
+        unsafe { llama_cpp_sys_2::llama_model_n_embd_inp(self.model.as_ptr()) }
+    }
+
     /// The model's classification output width (`n_cls_out`, default 1) — the
     /// width of a RANK-pooled embeddings read (llama.h:1029).
     #[must_use]

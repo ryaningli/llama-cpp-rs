@@ -92,6 +92,11 @@ pub struct GenAudioInput<'a> {
     /// see [`crate::mtmd::MtmdBitmap::from_audio_data`] and
     /// [`crate::mtmd::MtmdBitmap::from_file`]).
     pub speaker_ref: Option<&'a crate::mtmd::MtmdBitmap>,
+    /// Optional pre-computed speaker embedding (one x-vector row, the talker's
+    /// embedding width — obtain via [`speaker_embedding`]); takes precedence
+    /// over `speaker_ref` and skips the in-process speaker encode, so a
+    /// caller-side voice library can reuse cached embeddings.
+    pub speaker_embd: Option<&'a [f32]>,
     /// Optional language hint (model-dependent, e.g. `"zh"` / `"en"`).
     pub lang: Option<&'a str>,
     /// Top-k for the pipeline's internal semantic sampling (`-1` = model
@@ -212,6 +217,8 @@ impl GenAudio {
             speaker_ref: input
                 .speaker_ref
                 .map_or(std::ptr::null_mut(), crate::mtmd::MtmdBitmap::as_raw_ptr),
+            speaker_embd: input.speaker_embd.map_or(std::ptr::null(), <[f32]>::as_ptr),
+            n_speaker_embd: input.speaker_embd.map_or(0, <[f32]>::len),
             lang: lang.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
             top_k: input.top_k,
             top_p: input.top_p,
@@ -326,6 +333,41 @@ impl Drop for GenAudio {
     }
 }
 
+/// Extract one speaker (x-vector) embedding row from reference audio by
+/// running the mmproj's audio/speaker encoder once. The result feeds
+/// [`GenAudioInput::speaker_embd`] directly (or can be cached by the caller's
+/// own voice library).
+///
+/// # Errors
+///
+/// Returns [`GenAudioError::EncodeSpeaker`] if the mmproj has no speaker
+/// encoder, the encode fails, or the encoder does not produce exactly one
+/// embedding row.
+pub fn speaker_embedding(
+    model: &crate::model::LlamaModel,
+    mctx: &mut MtmdContext,
+    bitmap: &crate::mtmd::MtmdBitmap,
+) -> Result<Vec<f32>, GenAudioError> {
+    let n_embd = usize::try_from(model.n_embd_inp()).unwrap_or(0);
+    let mut out = vec![0.0_f32; n_embd];
+    let mut n_out: usize = 0;
+    let rc = unsafe {
+        llama_cpp_sys_2::mtmd_helper_gen_audio_encode_speaker(
+            model.model.as_ptr(),
+            mctx.as_raw_ptr(),
+            bitmap.as_raw_ptr(),
+            out.as_mut_ptr(),
+            out.len(),
+            &raw mut n_out,
+        )
+    };
+    if rc != 0 {
+        return Err(GenAudioError::EncodeSpeaker(rc));
+    }
+    out.truncate(n_out);
+    Ok(out)
+}
+
 /// Errors that can occur during audio generation
 #[derive(thiserror::Error, Debug)]
 pub enum GenAudioError {
@@ -350,4 +392,7 @@ pub enum GenAudioError {
     /// Hidden state slice passed to `step_gen` was empty
     #[error("hidden state slice must not be empty")]
     EmptyHiddenState,
+    /// Speaker embedding extraction rejected the request
+    #[error("encode_speaker failed with code: {0}")]
+    EncodeSpeaker(i32),
 }
