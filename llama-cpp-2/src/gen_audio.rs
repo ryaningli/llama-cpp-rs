@@ -118,6 +118,9 @@ pub struct GenAudioInput<'a> {
     pub top_p: f32,
     /// Sampling seed (`0xFFFF_FFFF`, llama's `LLAMA_DEFAULT_SEED`, = random).
     pub seed: u32,
+    /// Temperature for the pipeline's internal semantic sampling (`<= 0.0` =
+    /// pipeline default, upstream python: `0.9`).
+    pub temp: f32,
     /// Output container format.
     pub out_type: GenAudioOutType,
 }
@@ -242,6 +245,7 @@ impl GenAudio {
             top_k: input.top_k,
             top_p: input.top_p,
             seed: input.seed,
+            temp: input.temp,
             out_type: input.out_type.into(),
         };
         let rc = unsafe {
