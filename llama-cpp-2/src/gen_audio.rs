@@ -348,6 +348,46 @@ impl GenAudio {
             n_samples,
         })
     }
+
+    /// Take out the PCM decoded since the last take and clear the C-side buffer
+    /// (enables streaming: `step_gen` decodes a window at a time internally,
+    /// and this method is the outlet for retrieving the chunks).
+    ///
+    /// Returns `None` when there is no new audio since the last take. PCM
+    /// container only — WAV needs the total size up front, use
+    /// [`Self::get_output`] instead. The slice is valid until the next
+    /// `take_pending` / `get_output` / `step_gen` call — copy before reusing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GenAudioError::TakePcm`] if the C side reports failure.
+    pub fn take_pending(&mut self) -> Result<Option<GenAudioOutput<'_>>, GenAudioError> {
+        let mut sample_rate: i32 = 0;
+        let mut data: *const std::os::raw::c_char = std::ptr::null();
+        let mut data_len: usize = 0;
+        let mut n_samples: i64 = 0;
+        let rc = unsafe {
+            llama_cpp_sys_2::mtmd_helper_gen_audio_take_pcm(
+                self.ptr.as_mut_ptr(),
+                &raw mut sample_rate,
+                &raw mut data,
+                &raw mut data_len,
+                &raw mut n_samples,
+            )
+        };
+        if rc != 0 {
+            return Err(GenAudioError::TakePcm(rc));
+        }
+        if n_samples == 0 {
+            return Ok(None);
+        }
+        let data = unsafe { slice::from_raw_parts(data.cast::<u8>(), data_len) };
+        Ok(Some(GenAudioOutput {
+            sample_rate: sample_rate.unsigned_abs(),
+            data,
+            n_samples,
+        }))
+    }
 }
 
 impl Drop for GenAudio {
@@ -412,6 +452,9 @@ pub enum GenAudioError {
     /// Output retrieval failed
     #[error("get_output failed with code: {0}")]
     GetOutput(i32),
+    /// Streaming PCM take failed (non-PCM container, e.g. WAV)
+    #[error("take_pcm failed with code: {0}")]
+    TakePcm(i32),
     /// Hidden state slice passed to `step_gen` was empty
     #[error("hidden state slice must not be empty")]
     EmptyHiddenState,
