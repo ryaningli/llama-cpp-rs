@@ -110,6 +110,11 @@ pub struct GenAudioInput<'a> {
     pub ref_codes: Option<&'a [i32]>,
     /// Optional language hint (model-dependent, e.g. `"zh"` / `"en"`).
     pub lang: Option<&'a str>,
+    /// Optional natural-language style/voice instruction (qwen3tts voice
+    /// design / custom voice). Projected as plain text rows and prepended
+    /// to the talker prompt; pipelines without instruction support reject
+    /// non-empty values.
+    pub instructions: Option<&'a str>,
     /// Top-k for the pipeline's internal semantic sampling (`-1` = model
     /// default).
     pub top_k: i32,
@@ -215,9 +220,9 @@ impl GenAudio {
     ///
     /// # Errors
     ///
-    /// Returns [`GenAudioError::CStringError`] if `prompt`, `lang` or
-    /// `ref_text` contain interior NUL bytes, or [`GenAudioError::SetInput`]
-    /// if the C side rejects the input.
+    /// Returns [`GenAudioError::CStringError`] if `prompt`, `lang`,
+    /// `ref_text` or `instructions` contain interior NUL bytes, or
+    /// [`GenAudioError::SetInput`] if the C side rejects the input.
     pub fn set_input(&mut self, input: GenAudioInput<'_>) -> Result<(), GenAudioError> {
         let prompt = CString::new(input.prompt)?;
         let lang = match input.lang {
@@ -225,6 +230,10 @@ impl GenAudio {
             None => None,
         };
         let ref_text = match input.ref_text {
+            Some(text) => Some(CString::new(text)?),
+            None => None,
+        };
+        let instructions = match input.instructions {
             Some(text) => Some(CString::new(text)?),
             None => None,
         };
@@ -242,6 +251,10 @@ impl GenAudio {
             ref_codes: input.ref_codes.map_or(std::ptr::null(), <[i32]>::as_ptr),
             n_ref_codes: input.ref_codes.map_or(0, <[i32]>::len),
             lang: lang.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
+            instructions: instructions
+                .as_ref()
+                .map_or(std::ptr::null(), |t| t.as_ptr()),
+            instructions_len: input.instructions.map_or(0, str::len),
             top_k: input.top_k,
             top_p: input.top_p,
             seed: input.seed,
