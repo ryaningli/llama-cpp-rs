@@ -324,6 +324,17 @@ pub fn mlock_supported() -> bool {
     unsafe { llama_cpp_sys_2::llama_supports_mlock() }
 }
 
+/// Number of CPUs useful for math, per llama.cpp's `common_cpu_get_num_math`:
+/// on Intel hybrid x86 only performance cores count (SMT siblings excluded);
+/// other platforms fall back to the online core count. Small mtmd graphs
+/// (e.g. qwen3-tts predictor / code2wav) degrade on full logical-core counts,
+/// so official tools default their thread counts to this value.
+#[cfg(feature = "common")]
+#[must_use]
+pub fn n_math_cores() -> i32 {
+    unsafe { llama_cpp_sys_2::llama_rs_get_num_math_cores() }
+}
+
 /// Convert a JSON schema string into a llama.cpp grammar string.
 #[cfg(feature = "common")]
 pub fn json_schema_to_grammar(schema_json: &str) -> Result<String> {

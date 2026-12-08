@@ -95,6 +95,11 @@ llama_rs_status llama_rs_mtp_speculative_accept(
 
 void llama_rs_string_free(char * ptr);
 
+// Number of CPUs useful for math (wraps common_cpu_get_num_math): on Intel
+// hybrid x86 only performance cores count (SMT siblings excluded); other
+// platforms fall back to the online core count. Requires the `common` feature.
+int32_t llama_rs_get_num_math_cores(void);
+
 #ifdef __cplusplus
 }
 #endif

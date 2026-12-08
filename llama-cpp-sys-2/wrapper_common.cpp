@@ -41,6 +41,10 @@ extern "C" void llama_rs_string_free(char * ptr) {
     }
 }
 
+extern "C" int32_t llama_rs_get_num_math_cores(void) {
+    return common_cpu_get_num_math();
+}
+
 extern "C" struct llama_sampler * llama_rs_sampler_init_grammar(
     const struct llama_vocab * vocab,
     const char * grammar_str,
