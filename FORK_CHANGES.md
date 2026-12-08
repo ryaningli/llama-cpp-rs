@@ -1,22 +1,27 @@
 # Fork Changes
 
 > This file documents this fork's changes relative to upstream
-> `utilityai/llama-cpp-rs` (based on tag `0.1.159` as of 2026-10-12, previously
-> `0.1.154`), so future upstream merges can assess conflicts and regression risk.
+> `utilityai/llama-cpp-rs` (based on tag `0.1.161` as of 2026-12-08, previously
+> `0.1.159`/`0.1.154`), so future upstream merges can assess conflicts and regression risk.
 
 ## Overview
 
-Self-contained, additive changes layered on top of upstream `0.1.159`:
+Self-contained, additive changes layered on top of upstream `0.1.161`:
 
 1. **CANN (Huawei Ascend NPU) backend** — Cargo feature flags + build-script wiring
 2. **`LlamaBatch` embedding API** — three new methods for embedding/audio input
 3. **mtmd extensions** — output-embedding accessor + single-chunk eval helper
 4. **Intermediate-layer embeddings C API** — bindgen wrapper declarations
 5. **cmake < 3.20 sha1 compile fix** — `CMAKE_PROJECT_INCLUDE` injection in `llama-cpp-sys-2/build.rs`
+6. **gen_audio safe wrapper** — `llama-cpp-2/src/gen_audio.rs` TTS orchestration module
 
-No files inside the `llama.cpp` submodule are modified; every change lives on
-the Rust side. Both changes are designed to be merge-friendly: new features and
-new methods only, with no restructuring of upstream code.
+The **llama.cpp submodule** additionally carries 9 etsllm commits (qwen3-tts
+gen-audio pipeline: ICL prosody prefix, speaker-embedding direct-injection +
+extraction, predictor temperature, streaming `take_pcm` outlet, and the
+clip-level fixes that came with them) rebased onto upstream `0.6.0`
+(`d81235049`); the chain lives on the submodule mirror branch `etsllm-0.6.0`.
+All Rust-side changes are designed to be merge-friendly: new features and new
+methods only, with no restructuring of upstream code.
 
 ---
 
@@ -291,6 +296,7 @@ low-conflict:
 |------------|--------------|------------|---------------------------------------------------------------|
 | 2026-08-06 | `0.1.154`    | `b10200`   | Clean 3-way merge, **zero conflicts** (5 files auto-merged: `llama-cpp-sys-2/{Cargo.toml,build.rs}`, `llama-cpp-2/Cargo.toml`, `examples/{simple,embeddings}/Cargo.toml`). CANN blocks verified in-place after `rocm`/`hipblas`; upstream `GGML_*` env passthrough (0.1.153) is compatible with the CANN `SOC_TYPE` precedence. Fork commit `59dda3a` retained. |
 | 2026-10-12 | `0.1.159`    | `26394b4e6` | One text conflict in `llama-cpp-sys-2/Cargo.toml` (upstream collapsed the per-backend `include` entries into the whole `/llama.cpp/ggml` directory, absorbing the fork's `ggml-cann` line — upstream side taken verbatim; the `cann` feature defs re-added after `rocm`). Upstream removed `LlamaBatch::initialized_logits` (96266db): fork's `new_with_embd`/`set_logits_at` tracking code dropped accordingly. The mtmd log-redirect fork patch was **removed** — upstream `send_logs_to_tracing` now covers mtmd natively via `mtmd_helper_log_set` with a dedicated `MTMD_STATE`. `MtmdContext` moved to the `Ptr` wrapper and encode/eval methods now take `&mut self`, so `get_output_embd`/`eval_chunk_single` were updated to `&mut self` + `as_mut_ptr()`. Verified: `cargo check -p llama-cpp-2 --features mtmd` clean (4 upstream missing-docs warnings only). |
+| 2026-12-08 | `0.1.161`    | `d81235049` (llama.cpp 0.6.0) | **Zero Rust-side conflicts** — `model.rs`/`build.rs`/`wrapper_common.cpp`/both `Cargo.toml`s auto-merged (fork hunks in disjoint regions; `webgpu` and `cann-*` features coexist). Only the submodule gitlink conflicted, resolved to the rebased chain. Submodule: 9 etsllm mtmd/gen-audio commits replayed onto 0.6.0 — also **zero rebase conflicts**; upstream's `render()`/`llama_process` migration survived and fork additions (ICL prosody, speaker embd, take_pcm, predictor temp) integrated cleanly. `LLAMA_ROPE_TYPE_IMROPE` present in 0.6.0 headers; `layer_inp` C API still exists (now declared in `src/llama-ext.h`, identical signatures — our `wrapper.h` re-declaration remains harmless). Session-file version bumped by 0.6.0 (old session files won't load). Verified: `cargo build -p llama-cpp-sys-2 --features mtmd,openmp` + `cargo check -p llama-cpp-2 --features mtmd` clean (1 upstream `cc::Tool::env` deprecation warning from upstream's cc 1.8 bump, left as-is). |
 
 The merge was validated with `git merge-tree --write-tree` (dry run) and then
 performed as a real merge on branch `etsllm-dep-v2`; the merged tree kept the
